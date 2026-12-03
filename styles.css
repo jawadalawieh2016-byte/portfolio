@@ -253,12 +253,9 @@ img{display:block;max-width:100%}
   color:var(--ink-soft);
   text-transform:uppercase;
 }
-.meta li{position:relative}
-.meta li + li{padding-left:26px}
-.meta li + li::before{
+.meta li:not(:last-child)::after{
   content:"·";
-  position:absolute;
-  left:9px;
+  margin:0 12px;
   color:var(--accent);
 }
 
