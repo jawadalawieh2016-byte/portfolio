@@ -1,12 +1,27 @@
 /* ==========================================================================
-   Jawad — school portfolio
-   Everything that makes the page work lives here.
+   Jawad — portfolio scolaire
+   Tout ce qui fait fonctionner la page est ici.
+
+   Enregistrement :
+   - les journées : localStorage (petit, très rapide)
+   - les photos    : IndexedDB (beaucoup plus de place), sinon localStorage
+   - secours       : le bouton « Télécharger ma sauvegarde » écrit un fichier
+                     JSON que tu peux garder sur ta clé USB et recharger
+                     ensuite, sans internet.
    ========================================================================== */
 (function () {
   "use strict";
 
-  var PASS = "shawarma";        // <-- the password goes here
+  var PASS = "shawarma";        // <-- le mot de passe
   var SESSION_KEY = "portfolio-unlocked";
+
+  var ENTRIES_KEY = "portfolio-entries-v1";
+  var PHOTOS_KEY = "portfolio-photos-v1";      // secours si IndexedDB manque
+  var BACKUP_FILE = "sauvegarde-portfolio.json";
+
+  var DB_NAME = "portfolio-db";
+  var DB_STORE = "photos";
+  var DB_VERSION = 1;
 
   var gate = document.getElementById("gate");
   var gateCard = document.getElementById("gateCard");
@@ -19,7 +34,7 @@
   var lightboxImg = document.getElementById("lightboxImg");
 
   /* ------------------------------------------------------------------
-     Scroll reveal
+     Apparition au défilement
      ------------------------------------------------------------------ */
   var io = null;
   if ("IntersectionObserver" in window) {
@@ -46,7 +61,7 @@
   }
 
   /* ------------------------------------------------------------------
-     Password gate
+     Mot de passe
      ------------------------------------------------------------------ */
   function showPage(instant) {
     gate.classList.add("is-open");
@@ -92,7 +107,7 @@
   if (lockBtn) lockBtn.addEventListener("click", showGate);
 
   /* ------------------------------------------------------------------
-     Small helpers
+     Petits outils
      ------------------------------------------------------------------ */
   var WEEKDAYS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
   var MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin",
@@ -125,10 +140,36 @@
     el.className = "form-msg" + (kind ? " " + kind : "");
   }
 
+  function plural(n, one, many) {
+    return n + " " + (n === 1 ? one : many);
+  }
+
   /* ------------------------------------------------------------------
-     My day — entries the user types on the page
+     Enregistrement local
      ------------------------------------------------------------------ */
-  var ENTRIES_KEY = "portfolio-entries-v1";
+  var lsWorks = (function () {
+    try {
+      localStorage.setItem("__portfolio_test", "1");
+      localStorage.removeItem("__portfolio_test");
+      return true;
+    } catch (e) {
+      return false;
+    }
+  })();
+
+  function lsGet(key) {
+    if (!lsWorks) return null;
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+
+  function lsSet(key, value) {
+    if (!lsWorks) return false;
+    try { localStorage.setItem(key, value); return true; } catch (e) { return false; }
+  }
+
+  /* ------------------------------------------------------------------
+     Ma journée
+     ------------------------------------------------------------------ */
   var logEl = document.getElementById("log");
   var entryForm = document.getElementById("entryForm");
   var entryDate = document.getElementById("entryDate");
@@ -158,9 +199,9 @@
   ];
 
   function loadEntries() {
+    var raw = lsGet(ENTRIES_KEY);
+    if (raw === null) return DEFAULT_ENTRIES.slice();
     try {
-      var raw = localStorage.getItem(ENTRIES_KEY);
-      if (raw === null) return DEFAULT_ENTRIES.slice();
       var list = JSON.parse(raw);
       return Array.isArray(list) ? list : [];
     } catch (e) {
@@ -169,12 +210,7 @@
   }
 
   function saveEntries(list) {
-    try {
-      localStorage.setItem(ENTRIES_KEY, JSON.stringify(list));
-      return true;
-    } catch (e) {
-      return false;
-    }
+    return lsSet(ENTRIES_KEY, JSON.stringify(list));
   }
 
   var entries = loadEntries();
@@ -221,8 +257,9 @@
         if (!window.confirm("Supprimer cette entrée ?")) return;
         entries = entries.filter(function (x) { return x.id !== item.id; });
         if (!saveEntries(entries)) {
-          setMsg(entryMsg, "Impossible d'enregistrer — le stockage du navigateur est plein.", "err");
+          setMsg(entryMsg, "Impossible d'enregistrer — le navigateur ne donne pas d'espace. Pense à télécharger une sauvegarde.", "err");
         }
+        markChanged();
         renderEntries();
       });
 
@@ -263,10 +300,11 @@
     entries.push(item);
     if (!saveEntries(entries)) {
       entries.pop();
-      setMsg(entryMsg, "Impossible d'enregistrer — le navigateur n'a plus d'espace. Supprime une ancienne entrée et réessaie.", "err");
+      setMsg(entryMsg, "Impossible d'enregistrer — le navigateur ne donne pas d'espace. Supprime une ancienne entrée ou télécharge une sauvegarde.", "err");
       return;
     }
 
+    markChanged();
     renderEntries();
     entryTitle.value = "";
     entryText.value = "";
@@ -276,34 +314,172 @@
   });
 
   /* ------------------------------------------------------------------
-     Journey — photos picked from the computer / phone
+     Photos : IndexedDB d'abord (beaucoup de place), sinon localStorage
      ------------------------------------------------------------------ */
-  var PHOTOS_KEY = "portfolio-photos-v1";
   var gallery = document.getElementById("gallery");
   var photoInput = document.getElementById("photoInput");
   var photoDrop = document.getElementById("photoDrop");
   var photoMsg = document.getElementById("photoMsg");
 
-  function loadPhotos() {
-    try {
-      var raw = localStorage.getItem(PHOTOS_KEY);
-      var list = raw ? JSON.parse(raw) : [];
-      return Array.isArray(list) ? list : [];
-    } catch (e) {
-      return [];
-    }
+  var photos = [];
+  var photoMode = "memory";      // "idb" | "local" | "memory"
+
+  var dbPromise = null;
+
+  function openDB() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise(function (resolve, reject) {
+      if (!window.indexedDB) { reject(new Error("IndexedDB absent")); return; }
+
+      var settled = false;
+      function fail(err) {
+        if (!settled) { settled = true; reject(err || new Error("IndexedDB indisponible")); }
+      }
+      function ok(db) {
+        if (!settled) { settled = true; resolve(db); }
+      }
+
+      var req;
+      try {
+        req = window.indexedDB.open(DB_NAME, DB_VERSION);
+      } catch (e) {
+        fail(e);
+        return;
+      }
+
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        if (!db.objectStoreNames.contains(DB_STORE)) {
+          db.createObjectStore(DB_STORE, { keyPath: "id" });
+        }
+      };
+      req.onsuccess = function () { ok(req.result); };
+      req.onerror = function () { fail(req.error); };
+      req.onblocked = function () { fail(new Error("IndexedDB bloquée")); };
+      window.setTimeout(function () { fail(new Error("IndexedDB ne répond pas")); }, 3000);
+    });
+    return dbPromise;
   }
 
-  function savePhotos(list) {
+  function photoAll() {
+    return openDB().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var out = [];
+        var tx = db.transaction(DB_STORE, "readonly");
+        var req = tx.objectStore(DB_STORE).openCursor();
+        req.onsuccess = function () {
+          var cursor = req.result;
+          if (!cursor) { resolve(out); return; }
+          out.push(cursor.value);
+          cursor.continue();
+        };
+        req.onerror = function () { reject(req.error); };
+      });
+    });
+  }
+
+  function photoPut(item) {
+    return openDB().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).put(item);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { reject(tx.error); };
+        tx.onabort = function () { reject(tx.error); };
+      });
+    });
+  }
+
+  function photoDelete(id) {
+    return openDB().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).delete(id);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { reject(tx.error); };
+        tx.onabort = function () { reject(tx.error); };
+      });
+    });
+  }
+
+  function photoClear() {
+    return openDB().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).clear();
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { reject(tx.error); };
+        tx.onabort = function () { reject(tx.error); };
+      });
+    });
+  }
+
+  function savePhotosLocal() {
+    if (!lsWorks) return false;
     try {
-      localStorage.setItem(PHOTOS_KEY, JSON.stringify(list));
+      localStorage.setItem(PHOTOS_KEY, JSON.stringify(photos));
       return true;
     } catch (e) {
       return false;
     }
   }
 
-  var photos = loadPhotos();
+  function loadLocalPhotos() {
+    var raw = lsGet(PHOTOS_KEY);
+    var list = [];
+    if (raw) {
+      try {
+        var parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch (e) {}
+    }
+    return list;
+  }
+
+  function loadPhotos() {
+    return photoAll().then(function (list) {
+      photoMode = "idb";
+      return list;
+    }).catch(function () {
+      photoMode = lsWorks ? "local" : "memory";
+      return loadLocalPhotos();
+    });
+  }
+
+  function rememberPhoto(item) {
+    if (photoMode === "idb") {
+      return photoPut(item).then(function () {
+        return true;
+      }).catch(function () {
+        photoMode = "local";
+        return savePhotosLocal();
+      });
+    }
+    if (photoMode === "local") return Promise.resolve(savePhotosLocal());
+    return Promise.resolve(false);
+  }
+
+  function forgetPhoto(id) {
+    if (photoMode === "idb") return photoDelete(id).catch(function () {});
+    if (photoMode === "local") savePhotosLocal();
+    return Promise.resolve();
+  }
+
+  function replaceAllPhotos(list) {
+    photos = list.slice();
+    if (photoMode === "idb") {
+      return photoClear().then(function () {
+        return list.reduce(function (chain, item) {
+          return chain.then(function () {
+            return photoPut(item).catch(function () {});
+          });
+        }, Promise.resolve());
+      }).catch(function () {
+        return savePhotosLocal();
+      });
+    }
+    return Promise.resolve(savePhotosLocal());
+  }
 
   function openLightbox(src, alt) {
     lightboxImg.src = src;
@@ -364,10 +540,10 @@
         e.stopPropagation();
         if (!window.confirm("Supprimer cette photo ?")) return;
         photos = photos.filter(function (x) { return x.id !== item.id; });
-        if (!savePhotos(photos)) {
-          setMsg(photoMsg, "Impossible d'enregistrer — le stockage du navigateur est plein.", "err");
-        }
-        renderPhotos();
+        forgetPhoto(item.id).then(function () {
+          markChanged();
+          renderPhotos();
+        });
       });
 
       figure.appendChild(img);
@@ -378,7 +554,7 @@
     });
   }
 
-  /* read a file, shrink it, and hand back a data URL */
+  /* lire un fichier, le réduire, et rendre une data URL */
   function fileToImage(file, maxSide, done) {
     var reader = new FileReader();
     reader.onload = function () {
@@ -398,16 +574,16 @@
 
         var src;
         try {
-          src = canvas.toDataURL("image/jpeg", 0.8);
+          src = canvas.toDataURL("image/jpeg", 0.82);
         } catch (e) {
           src = reader.result;
         }
         done(null, src);
       };
-      img.onerror = function () { done(new Error("not an image")); };
+      img.onerror = function () { done(new Error("ce n'est pas une image")); };
       img.src = reader.result;
     };
-    reader.onerror = function () { done(new Error("could not read")); };
+    reader.onerror = function () { done(new Error("lecture impossible")); };
     reader.readAsDataURL(file);
   }
 
@@ -429,23 +605,26 @@
     var added = 0;
     var failed = 0;
 
-    function next() {
-      if (index >= list.length) {
-        busy = false;
-        photoInput.disabled = false;
-        photoInput.value = "";
+    function finish() {
+      busy = false;
+      photoInput.disabled = false;
+      photoInput.value = "";
 
-        if (added && failed) {
-          setMsg(photoMsg, added + (added === 1 ? " photo ajoutée" : " photos ajoutées") +
-                 ", " + failed + (failed === 1 ? " fichier ignoré." : " fichiers ignorés."), "err");
-        } else if (added) {
-          setMsg(photoMsg, added + (added === 1 ? " photo ajoutée." : " photos ajoutées."), "ok");
-        } else {
-          setMsg(photoMsg, "Ces fichiers n'ont pas pu être ajoutés. Essaie des images jpg ou png.", "err");
-        }
-        renderPhotos();
-        return;
+      if (added && failed) {
+        setMsg(photoMsg, plural(added, "photo ajoutée", "photos ajoutées") +
+               ", " + plural(failed, "fichier ignoré", "fichiers ignorés") + ".", "err");
+      } else if (added) {
+        setMsg(photoMsg, plural(added, "photo ajoutée", "photos ajoutées") + ".", "ok");
+      } else {
+        setMsg(photoMsg, "Ces fichiers n'ont pas pu être ajoutés. Essaie des images jpg ou png.", "err");
       }
+
+      markChanged();
+      renderPhotos();
+    }
+
+    function next() {
+      if (index >= list.length) { finish(); return; }
 
       var file = list[index];
       setMsg(photoMsg, "Ajout de la photo " + (index + 1) + " sur " + list.length + "…");
@@ -457,7 +636,7 @@
         return;
       }
 
-      fileToImage(file, 1400, function (err, src) {
+      fileToImage(file, 1600, function (err, src) {
         if (err) {
           failed++;
           index++;
@@ -473,15 +652,17 @@
         };
 
         photos.push(item);
-        if (savePhotos(photos)) {
-          added++;
-        } else {
-          photos.pop();
-          failed++;
-          setMsg(photoMsg, "Le navigateur n'a plus d'espace pour les photos. Supprime-en une et réessaie.", "err");
-        }
-        index++;
-        next();
+        rememberPhoto(item).then(function (saved) {
+          if (saved) {
+            added++;
+          } else {
+            photos.pop();
+            failed++;
+            setMsg(photoMsg, "Plus de place pour cette photo dans le navigateur. Télécharge une sauvegarde puis supprime d'anciennes photos.", "err");
+          }
+          index++;
+          next();
+        });
       });
     }
 
@@ -509,9 +690,184 @@
   });
 
   /* ------------------------------------------------------------------
-     First paint
+     Sauvegarde : un fichier que tu gardes sur ta clé
+     ------------------------------------------------------------------ */
+  var backupSave = document.getElementById("backupSave");
+  var backupInput = document.getElementById("backupInput");
+  var backupMsg = document.getElementById("backupMsg");
+  var backupInfo = document.getElementById("backupInfo");
+  var storeNote = document.getElementById("storeNote");
+
+  var dirty = false;
+
+  function markChanged() {
+    dirty = true;
+    updateBackupInfo();
+  }
+
+  function updateBackupInfo() {
+    if (!backupInfo) return;
+
+    var where = photoMode === "idb"
+      ? "enregistrées dans ce navigateur"
+      : photoMode === "local"
+        ? "enregistrées, espace limité"
+        : "non enregistrées automatiquement";
+
+    var bits = plural(entries.length, "entrée", "entrées") + " · " +
+               plural(photos.length, "photo", "photos") + " · " + where;
+
+    if (dirty) bits += " · modifications non sauvegardées";
+
+    backupInfo.textContent = bits;
+  }
+
+  function updateStoreNote() {
+    if (!storeNote) return;
+
+    var text = "";
+    if (!lsWorks || photoMode === "memory") {
+      text = "Attention : ce navigateur n'autorise pas l'enregistrement automatique " +
+             "de cette page. Ce que tu écris reste affiché seulement tant que la page " +
+             "est ouverte — télécharge une sauvegarde avant de fermer, puis recharge-la " +
+             "à la prochaine ouverture.";
+    } else if (photoMode === "local") {
+      text = "Les photos sont gardées dans un espace limité par le navigateur. " +
+             "Quand l'ajout échoue, télécharge une sauvegarde et supprime d'anciennes photos.";
+    }
+
+    storeNote.textContent = text;
+    storeNote.hidden = !text;
+  }
+
+  function backupPayload() {
+    return {
+      application: "portfolio-jawad",
+      version: 2,
+      savedAt: new Date().toISOString(),
+      entries: entries,
+      photos: photos.map(function (p) {
+        return { id: p.id, src: p.src, caption: p.caption, added: p.added };
+      })
+    };
+  }
+
+  function downloadBackup() {
+    try {
+      var blob = new Blob([JSON.stringify(backupPayload())], { type: "application/json" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = BACKUP_FILE;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+
+      dirty = false;
+      updateBackupInfo();
+      setMsg(backupMsg, "Sauvegarde téléchargée : " + plural(entries.length, "entrée", "entrées") +
+             " et " + plural(photos.length, "photo", "photos") +
+             ". Garde le fichier à côté de la page, sur ta clé.", "ok");
+    } catch (e) {
+      setMsg(backupMsg, "Le téléchargement n'a pas pu démarrer. Essaie dans Chrome ou Edge.", "err");
+    }
+  }
+
+  function readBackup(file) {
+    var reader = new FileReader();
+
+    reader.onload = function () {
+      var data;
+      try {
+        data = JSON.parse(String(reader.result));
+      } catch (e) {
+        setMsg(backupMsg, "Ce fichier n'est pas une sauvegarde valide.", "err");
+        return;
+      }
+
+      if (!data || !Array.isArray(data.entries)) {
+        setMsg(backupMsg, "Ce fichier n'est pas une sauvegarde du portfolio.", "err");
+        return;
+      }
+
+      var newEntries = data.entries.filter(function (x) {
+        return x && typeof x === "object" && (x.title !== undefined || x.text !== undefined);
+      }).map(function (x) {
+        return {
+          id: x.id || makeId(),
+          date: x.date || todayISO(),
+          title: x.title || "Ma journée",
+          text: x.text || "",
+          created: x.created || 0
+        };
+      });
+
+      var newPhotos = (Array.isArray(data.photos) ? data.photos : []).filter(function (p) {
+        return p && typeof p.src === "string" && p.src;
+      }).map(function (p) {
+        return {
+          id: p.id || makeId(),
+          src: p.src,
+          caption: p.caption || "Photo du voyage",
+          added: p.added || 0
+        };
+      });
+
+      var question = "Charger cette sauvegarde ? Elle remplace ce qui est affiché maintenant (" +
+                     plural(newEntries.length, "entrée", "entrées") + ", " +
+                     plural(newPhotos.length, "photo", "photos") + ").";
+      if (!window.confirm(question)) return;
+
+      entries = newEntries;
+      var entriesSaved = saveEntries(entries);
+
+      replaceAllPhotos(newPhotos).then(function () {
+        dirty = false;
+        renderEntries();
+        renderPhotos();
+        updateBackupInfo();
+        updateStoreNote();
+
+        var partly = entriesSaved ? "" : " Les journées n'ont pas pu être enregistrées automatiquement : garde le fichier de sauvegarde.";
+        setMsg(backupMsg, "Sauvegarde chargée : " + plural(entries.length, "entrée", "entrées") +
+               " et " + plural(photos.length, "photo", "photos") + "." + partly, entriesSaved ? "ok" : "err");
+      });
+    };
+
+    reader.onerror = function () {
+      setMsg(backupMsg, "Ce fichier n'a pas pu être lu.", "err");
+    };
+
+    reader.readAsText(file);
+  }
+
+  if (backupSave) backupSave.addEventListener("click", downloadBackup);
+
+  if (backupInput) {
+    backupInput.addEventListener("change", function () {
+      if (backupInput.files && backupInput.files[0]) readBackup(backupInput.files[0]);
+      backupInput.value = "";
+    });
+  }
+
+  /* ------------------------------------------------------------------
+     Premier affichage
      ------------------------------------------------------------------ */
   renderEntries();
-  renderPhotos();
+
+  loadPhotos().then(function (list) {
+    photos = list;
+    renderPhotos();
+    updateBackupInfo();
+    updateStoreNote();
+  }).catch(function () {
+    photoMode = "memory";
+    photos = [];
+    renderPhotos();
+    updateBackupInfo();
+    updateStoreNote();
+  });
+
   revealCheck();
 })();
