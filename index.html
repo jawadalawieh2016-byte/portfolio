@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jawad Alawieh — Portfolio</title>
+<link rel="stylesheet" href="styles.css">
+
+<!--
+  CE PROJET EST FAIT DE TROIS FICHIERS
+  -----------------------------------
+  index.html    ce qui est sur la page (ce fichier)
+  styles.css    l'apparence
+  app.js        le fonctionnement : mot de passe, journées, photos
+
+  OÙ CHANGER LES CHOSES
+  1. Mot de passe : dans app.js, la ligne qui commence par VAR PASS.
+  2. Nom, école, classe, téléphone : dans ce fichier, cherche le
+     repère EDIT.
+  3. Ta journée : écris dans la case « Écris ta journée » sur la page
+     et appuie sur le bouton. Tout est enregistré dans ce navigateur.
+  4. Photos : utilise la case « Ajouter des photos » sur la page et
+     choisis des images. Elles sont enregistrées dans ce navigateur.
+
+  Le mot de passe est vérifié dans le navigateur : il éloigne les
+  visiteurs curieux, mais pas quelqu'un qui lit le code de la page.
+-->
+
+</head>
+<body class="locked">
+
+<!-- ============ MOT DE PASSE ============ -->
+<div class="gate" id="gate">
+  <div class="gate-card" id="gateCard">
+    <div class="gate-avatar">
+      <img src="images/profile.webp" alt="Portrait de Jawad Alawieh">
+    </div>
+    <h1>Portfolio personnel</h1>
+    <p>Page privée — entre le mot de passe pour entrer.</p>
+    <form id="gateForm" novalidate>
+      <input id="gateInput" type="password" autocomplete="off" placeholder="Mot de passe" aria-label="Mot de passe" autofocus>
+      <button type="submit">Entrer</button>
+      <p class="gate-error" id="gateError" role="status" aria-live="polite"></p>
+    </form>
+    <p class="gate-hint">Indice : ce que je mangerais tous les jours.</p>
+  </div>
+</div>
+
+<!-- ============ PAGE ============ -->
+<div class="page" id="page">
+
+  <nav class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top">Jawad Alawieh<span>.</span></a>
+      <div class="nav-links">
+        <a href="#about">À propos</a>
+        <a href="#day">Ma journée</a>
+        <a href="#journey">Le voyage</a>
+        <button class="lock-btn" id="lockBtn" type="button">Verrouiller</button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- EDIT : ton nom, ta phrase, ton école, ta classe, ton téléphone -->
+  <header class="hero wrap" id="top">
+    <p class="eyebrow">Portfolio scolaire · 2026</p>
+    <h1>Salut, je suis <em>Jawad Alawieh</em>.</h1>
+    <p class="hero-sub">
+      Une page pour les petites choses : ce que j'ai fait aujourd'hui,
+      les endroits où je suis allé, et les photos que j'oublierais sinon.
+    </p>
+    <ul class="meta">
+      <li>Classe 6 E</li>
+      <li>Collège des Pères Antonins</li>
+      <li>Tient un journal</li>
+    </ul>
+  </header>
+
+  <!-- ============ À PROPOS ============ -->
+  <section id="about">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <h2>À propos</h2>
+        <span class="label">01 — Qui je suis</span>
+      </div>
+      <div class="about-grid">
+        <div class="reveal">
+          <p>
+            Je suis élève au Collège des Pères Antonins et j'aime garder une
+            trace des choses : des notes, des photos, les petits détails d'un
+            mardi ordinaire. Ce portfolio, c'est mon endroit pour ça.
+          </p>
+          <p>
+            La plupart de mes semaines, c'est l'école, les devoirs et
+            l'entraînement. Les jours libres, je prends des photos, je marche
+            dans la ville et j'apprends doucement à construire des choses sur
+            un ordinateur. Cette page en fait partie.
+          </p>
+          <p>
+            La section <strong>Ma journée</strong> est un journal de ce qui
+            s'est passé — je l'écris directement sur la page. La section
+            <strong>Le voyage</strong> garde les photos qui vont avec, et je
+            les ajoute depuis mon ordinateur ou mon téléphone.
+          </p>
+        </div>
+        <!-- EDIT : tes propres informations -->
+        <ul class="facts reveal">
+          <li><span>École</span><span>Collège des Pères Antonins</span></li>
+          <li><span>Classe</span><span>6 E</span></li>
+          <li><span>Téléphone</span><span><a href="tel:+96170354960">+961 70 354 960</a></span></li>
+          <li><span>En ce moment</span><span>J'apprends à coder</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ JOURNAL ============ -->
+  <section id="day">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <h2>Ma journée</h2>
+        <span class="label">02 — Journal</span>
+      </div>
+
+      <!-- écris ta journée ici -->
+      <form class="composer reveal" id="entryForm" novalidate>
+        <h3>Écris ta journée</h3>
+        <p class="composer-note">Choisis la date, donne un titre, puis écris. C'est enregistré dans ce navigateur.</p>
+        <div class="composer-row">
+          <label class="field">Date
+            <input type="date" id="entryDate">
+          </label>
+          <label class="field">Titre
+            <input type="text" id="entryTitle" maxlength="90" placeholder="Que s'est-il passé aujourd'hui ?">
+          </label>
+        </div>
+        <label class="field">Ta journée
+          <textarea id="entryText" maxlength="2000" placeholder="Écris ta journée…"></textarea>
+        </label>
+        <div class="composer-foot">
+          <button class="btn" type="submit">Ajouter à ma journée</button>
+          <p class="form-msg" id="entryMsg" role="status" aria-live="polite"></p>
+        </div>
+      </form>
+
+      <div class="log" id="log"></div>
+    </div>
+  </section>
+
+  <!-- ============ VOYAGE / PHOTOS ============ -->
+  <section id="journey">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <h2>Le voyage</h2>
+        <span class="label">03 — Photos</span>
+      </div>
+
+      <div class="gallery" id="gallery"></div>
+
+      <!-- ajoute des photos ici -->
+      <div class="composer reveal" id="photoComposer">
+        <h3>Ajouter des photos</h3>
+        <p class="composer-note">Choisis des photos sur ton ordinateur ou ton téléphone — tu peux en prendre plusieurs à la fois.</p>
+        <label class="file-drop" for="photoInput" id="photoDrop">
+          <span class="file-big">Choisir des photos</span>
+          <span class="file-small">jpg, png ou webp · enregistrées dans ce navigateur</span>
+          <input type="file" id="photoInput" accept="image/*" multiple>
+        </label>
+        <p class="form-msg" id="photoMsg" role="status" aria-live="polite"></p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="wrap foot-inner">
+      <span>© 2026 Jawad Alawieh · Collège des Pères Antonins · 6 E</span>
+      <span><a href="tel:+96170354960">+961 70 354 960</a></span>
+    </div>
+  </footer>
+</div>
+
+<div class="lightbox" id="lightbox" aria-hidden="true">
+  <img alt="" id="lightboxImg">
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
